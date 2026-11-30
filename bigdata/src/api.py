@@ -23,7 +23,7 @@ health_cache = {"at": 0, "status": {}}
 async def lifespan(_app):
     prepare_topics()
     stop = threading.Event()
-    threading.Thread(target=loop, args=(stop, "simulator", simulate, 3.6), daemon=True).start()
+    threading.Thread(target=loop, args=(stop, "simulator", simulate, 4.0), daemon=True).start()
     yield
     stop.set()
 

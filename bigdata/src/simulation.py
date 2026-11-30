@@ -10,6 +10,7 @@ from db import VN, WATCH_BINS, WATCH_IOT, log
 from finance import close_period, simulated_payments
 
 WATCH_SET = set(WATCH_BINS)
+WATCH_INDEX = {b_id: idx for idx, b_id in enumerate(WATCH_BINS)}
 
 CATEGORIES = {"organic": (330, 220, 20), "recycle": (95, 65, 30), "other": (145, 135, 20)}
 CODES = {"organic": "O", "recycle": "R", "other": "C"}
@@ -101,7 +102,7 @@ def frame(conn, state, publish):
     active_blackouts = sum(bool(b["blackout_until"] and b["blackout_until"] > start) for b in bins)
     auto_incident = (step % 2 == 1)
     iot_target = WATCH_IOT[(step // 2) % len(WATCH_IOT)]
-    auto_peak = (step % 6 == 0)
+    auto_peak = (step % 12 == 0)
     fair = auto_peak or (day.day == 7 and day.month == 11)
     if step == 0:
         log(conn, "simulator", "info", "Bắt đầu kịch bản demo tổng hợp từ 30/10.")
@@ -113,7 +114,17 @@ def frame(conn, state, publish):
         if b["house"] not in blocked and b["id"] not in active and b["measured"] and b["grams"]:
             age = (start-b["last_pickup"]).total_seconds()/3600
             fill = b["measured"]*100/capacity
-            if b["measured_at"] >= b["last_pickup"] and (fill >= 75 or age >= b["interval_h"]):
+            if is_watch:
+                # 30 thùng mẫu luân phiên chạm ngưỡng Gần đầy (75%), Đã đầy (95%) và Quá tải + Quá lâu (>105%, >=84h) trước khi xe gom
+                cycle_mode = (WATCH_INDEX[b["id"]] + int(b["last_pickup"].timestamp() // 43200)) % 3
+                ready = (
+                    (cycle_mode == 0 and fill >= 105 and age >= b["interval_h"] + 12)
+                    or (cycle_mode == 1 and fill >= 95)
+                    or (cycle_mode == 2 and fill >= 75)
+                )
+            else:
+                ready = fill >= 75 or age >= b["interval_h"]
+            if b["measured_at"] >= b["last_pickup"] and ready:
                 b["priority"] = min(fill, 160)*.14 + min(age/b["interval_h"],3)*5 + min(b["measured"]/1000,10)
                 if is_watch:
                     b["priority"] += 12
@@ -122,19 +133,19 @@ def frame(conn, state, publish):
         chance = {"organic": .58,"recycle": .32,"other": .42}[category]
         chance *= (1.12 if start.hour else .8) * (1.1 if start.weekday() >= 5 else 1)
         boost = 2.0 if fair and b["zone"] <= 6 else 1
-        if is_watch:
-            boost *= 2.2 if category == "organic" else 2.8
         # Leave morning/evening peak collection windows after household deposits.
         truck_at = shift_start(start, b["zone"], category, step)
         max_dep = max(600, min(17_400, int((truck_at - start).total_seconds()) - 300))
         at = start + timedelta(seconds=rng.randint(60, max_dep))
         max_grams = round(capacity * 1.2)
-        deposit_prob = 0.96 if is_watch else min(.92, chance * boost)
+        deposit_prob = 1.0 if is_watch else min(.92, chance * boost)
         if b["grams"] < max_grams and rng.random() < deposit_prob:
-            raw_mass = max(5, round(rng.gammavariate(3,1/3)*CATEGORIES[category][0]*b["people"]
-                                    *float(b["profile"])*boost*(.83 + b["zone"]%7*.05)))
             if is_watch:
-                raw_mass = max(raw_mass, round(capacity * rng.uniform(0.22, 0.42)))
+                # 30 thùng mẫu tăng đều đặn từng bước (~14–18% sức chứa mỗi khung 12h) để nhìn rõ lên/xuống trên bảng
+                raw_mass = max(50, round(capacity * rng.uniform(0.14, 0.18)))
+            else:
+                raw_mass = max(5, round(rng.gammavariate(3,1/3)*CATEGORIES[category][0]*b["people"]
+                                        *float(b["profile"])*boost*(.83 + b["zone"]%7*.05)))
             mass = min(raw_mass, max_grams - b["grams"])
             b["grams"] += mass
             emit("deposit", b["id"], at, mass, "g")
@@ -143,7 +154,7 @@ def frame(conn, state, publish):
         if b["blackout_until"]:
             emit("signal",b["id"],at,data={"state":"restored"})
             b["blackout_until"] = None
-        watch_blackout = auto_incident and b["id"] == iot_target
+        watch_blackout = (step % 4 == 1) and b["id"] == iot_target
         forced_blackout = auto_incident and (b["id"] not in WATCH_SET and b["id"].endswith("1-O") and b["zone"] <= 8)
         random_blackout = b["id"] not in WATCH_SET and rng.random() < .00008
         if watch_blackout or ((forced_blackout and active_blackouts < MAX_BLACKOUTS - 1) or
@@ -152,7 +163,7 @@ def frame(conn, state, publish):
             active_blackouts += 1
             emit("signal",b["id"],at,data={"state":"lost"})
             continue
-        if is_watch or rng.random() < .26 or (b["grams"] >= capacity*.75 and rng.random() < .45):
+        if is_watch or rng.random() < .18 or (b["grams"] >= capacity*.75 and rng.random() < .45):
             sensor_cap = min(last, truck_at - timedelta(seconds=30))
             sample_at = min(sensor_cap, at + timedelta(seconds=rng.randint(20,1800)))
             kg = rng.random() < .3
@@ -165,21 +176,14 @@ def frame(conn, state, publish):
                 sample["unit"] = "lb"
             elif anomaly < .014:
                 output.append(sample.copy())
-            if is_watch and not queued and b["house"] not in blocked and b["id"] not in active and b["grams"]:
-                fill_now = b["grams"]*100/capacity
-                age_now = (truck_at - b["last_pickup"]).total_seconds()/3600
-                if fill_now >= 75 or age_now >= b["interval_h"]:
-                    b["priority"] = min(fill_now, 160)*.14 + min(age_now/b["interval_h"],3)*5 + min(b["grams"]/1000,10) + 12
-                    candidate[b["zone"],category].append(b)
-                    queued = True
 
     route(conn, start, end, "incident" if auto_incident else "normal", by_id, candidate, blocked, emit, step)
     if auto_peak:
         available = [b for b in bins if not b["blackout_until"]]
-        for n,b in enumerate(available[:3600]):
+        for n,b in enumerate(available[:1200]):
             emit("sensor", b["id"], last-timedelta(seconds=n % 60), b["grams"], "g",
                  b["capacity_l"]*b["density_g_l"], data={"state":"peak"})
-        log(conn,"simulator","info","Cao điểm tự động: bổ sung 3.600 số đo cảm biến đồng loạt")
+        log(conn,"simulator","info","Cao điểm tự động: bổ sung 1.200 số đo cảm biến đồng loạt")
 
     simulated_payments(conn,start,end,emit,step)
     ordered_events = sorted(output, key=lambda e: (e["at"], e["id"]))

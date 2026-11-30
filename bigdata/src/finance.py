@@ -1,6 +1,6 @@
 from datetime import date, datetime, timedelta
 
-from db import VN, log
+from db import EARLY_PAY_WATCH, VN, log
 
 
 def next_month(day):
@@ -24,14 +24,14 @@ def close_period(conn, day):
         INSERT INTO invoice
         SELECT 'HD-' || to_char(%s::date,'YYYYMM') || '-' || house,house,%s,%s,
                CASE WHEN substring(house from '[0-9]+$')::int %% 100 IN (0, 19, 20, 40)
-                         AND house NOT IN ('H-0120', 'H-0340') THEN %s::date
+                         AND NOT (house = ANY(%s) AND %s >= date '2026-12-01') THEN %s::date
                     ELSE %s END,
                (SELECT base_vnd FROM fee_config),
                jsonb_agg(jsonb_build_object('category',category,'grams',grams,'pickups',pickups,
                           'rate',vnd_kg,'cost',cost) ORDER BY category),
                (SELECT base_vnd FROM fee_config) + sum(cost)
         FROM costs GROUP BY house
-    """, (month, day, month, month, day, day, next_month(day)))
+    """, (month, day, month, month, day, list(EARLY_PAY_WATCH), month, day, next_month(day)))
     make_plan(conn, month, day)
     log(conn, "billing", "info", f"Đã chốt kỳ {month:%Y-%m}; phát hành hóa đơn cho từng hộ")
     return month
@@ -118,7 +118,11 @@ def make_plan(conn, month, day):
 
 
 def simulated_payments(conn, start, end, emit, step=0):
-    late_house = "H-0120" if step == 71 else ("H-0340" if step == 73 else None)
+    base_step = 70
+    if conn.execute("SELECT to_regclass('base.demo') IS NOT NULL AS ok").fetchone()["ok"]:
+        base_step = conn.execute("SELECT step FROM base.demo").fetchone()["step"]
+    late_house = (EARLY_PAY_WATCH[0] if step == base_step + 2
+                  else (EARLY_PAY_WATCH[1] if step == base_step + 5 else None))
     if late_house:
         unpaid = conn.execute("""
             SELECT i.* FROM invoice i
@@ -146,8 +150,8 @@ def simulated_payments(conn, start, end, emit, step=0):
     """, (start.date(), end.date())).fetchall()
     for row in rows:
         profile = row["ordinal"] % 100
-        if profile in (0, 20, 40) and row["house"] not in ("H-0120", "H-0340"):
-            continue  # 3% cố định không thanh toán -> ngừng gom sau 1 tháng
+        if profile in (0, 20, 40) and not (row["house"] in EARLY_PAY_WATCH and row["month"] >= date(2026, 12, 1)):
+            continue  # 3% cố định không thanh toán -> ngừng gom sau 1 tháng; 2 hộ mẫu đóng bù và duy trì đúng hạn về sau
         delay = 0 if profile in (5, 19, 25) else 1 + row["ordinal"] % 24
         due = row["issued"] + timedelta(days=delay)
         hour = 2 + row["ordinal"] % 20

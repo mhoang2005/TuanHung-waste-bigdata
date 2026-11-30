@@ -72,21 +72,7 @@ def operations(conn,p):
           ) br ON true
           WHERE a.id = ANY(%(pins)s)
           ORDER BY
-            CASE
-              WHEN a.lost THEN 1
-              WHEN br.broken_truck IS NOT NULL AND a.payment <> 'overdue' AND (a.needs OR t.status = 'requeued') THEN 1
-              WHEN a.fill_alert = 'overload' AND a.payment <> 'overdue' THEN 2
-              WHEN a.fill_alert = 'full' AND a.payment <> 'overdue' THEN 3
-              WHEN t.status IN ('partial','assigned','collecting','requeued') AND a.payment <> 'overdue' THEN 4
-              WHEN a.fill_alert = 'high' AND a.payment <> 'overdue' THEN 4
-              WHEN a.is_late AND a.payment <> 'overdue' THEN 5
-              WHEN a.payment = 'overdue' THEN 6
-              WHEN coalesce(a.fill_pct, 0) > 0 THEN 7
-              ELSE 8
-            END,
-            coalesce(a.fill_pct, 0) DESC,
-            a.is_late DESC,
-            coalesce(t.finished_at, a.measured, a.last_pickup) DESC NULLS LAST,
+            (a.payment = 'overdue') DESC,
             a.id
         )
         """
@@ -175,21 +161,35 @@ def operations(conn,p):
             WHERE t.status IN ('completed','partial')
               AND (%(zone)s=0 OR h.zone=%(zone)s) AND (%(category)s='' OR b.category=%(category)s)
         """,p).fetchone())
-    events = conn.execute(f"""
-        SELECT e.id,e.occurred,e.kind,e.subject,e.payload,
-          CASE WHEN e.kind='sensor' THEN {fill_alert("(e.payload->>'fill_pct')::numeric")} END AS alert
-        FROM event e
-        LEFT JOIN bin b ON b.id=e.subject LEFT JOIN household h ON h.id=b.house
-        LEFT JOIN truck t ON t.id=e.subject
-        WHERE e.kind IN ('sensor','pickup','vehicle','dump','signal')
-          AND (%(zone)s=0 OR coalesce(h.zone,t.zone)=%(zone)s)
-          AND (%(category)s='' OR coalesce(b.category,t.category)=%(category)s)
-          AND (%(filter)s<>'broken' OR e.payload->'data'->>'state' IN ('broken','recovered'))
-          AND (%(filter)s<>'lost' OR e.kind='signal')
-          AND (%(filter)s NOT IN ('high','full','overload')
-               OR (e.kind='sensor' AND {fill_alert("(e.payload->>'fill_pct')::numeric")}=%(filter)s))
-        ORDER BY e.received DESC,e.occurred DESC,e.id DESC LIMIT 30
-    """,p).fetchall()
+    if not p.get("zone") and not p.get("category") and not p.get("filter"):
+        events = conn.execute(f"""
+            WITH recent AS MATERIALIZED (
+              SELECT id,occurred,kind,subject,payload,received
+              FROM event
+              WHERE kind IN ('sensor','pickup','vehicle','dump','signal')
+              ORDER BY received DESC LIMIT 30
+            )
+            SELECT e.id,e.occurred,e.kind,e.subject,e.payload,
+              CASE WHEN e.kind='sensor' THEN {fill_alert("(e.payload->>'fill_pct')::numeric")} END AS alert
+            FROM recent e
+            ORDER BY e.received DESC,e.occurred DESC,e.id DESC
+        """).fetchall()
+    else:
+        events = conn.execute(f"""
+            SELECT e.id,e.occurred,e.kind,e.subject,e.payload,
+              CASE WHEN e.kind='sensor' THEN {fill_alert("(e.payload->>'fill_pct')::numeric")} END AS alert
+            FROM event e
+            LEFT JOIN bin b ON b.id=e.subject LEFT JOIN household h ON h.id=b.house
+            LEFT JOIN truck t ON t.id=e.subject
+            WHERE e.kind IN ('sensor','pickup','vehicle','dump','signal')
+              AND (%(zone)s=0 OR coalesce(h.zone,t.zone)=%(zone)s)
+              AND (%(category)s='' OR coalesce(b.category,t.category)=%(category)s)
+              AND (%(filter)s<>'broken' OR e.payload->'data'->>'state' IN ('broken','recovered'))
+              AND (%(filter)s<>'lost' OR e.kind='signal')
+              AND (%(filter)s NOT IN ('high','full','overload')
+                   OR (e.kind='sensor' AND {fill_alert("(e.payload->>'fill_pct')::numeric")}=%(filter)s))
+            ORDER BY e.received DESC,e.occurred DESC,e.id DESC LIMIT 30
+        """,p).fetchall()
     return {"total":total,"rows":rows,"logs":events}
 
 
