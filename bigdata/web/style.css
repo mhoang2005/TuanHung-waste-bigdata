@@ -456,7 +456,7 @@ tr:last-child td { border-bottom: 0; }
 .fill-cell { display: flex; align-items: center; gap: 8px; }
 .fill-track {
   flex: 1;
-  height: 9px;
+  height: 11px;
   background: #e5eeea;
   border-radius: 999px;
   overflow: hidden;
@@ -472,10 +472,18 @@ tr:last-child td { border-bottom: 0; }
 .fill-bar.full { background: linear-gradient(90deg, #dc5826, #f07641); }
 .fill-bar.bad {
   background: repeating-linear-gradient(-45deg, #c93b2b, #c93b2b 6px, #e35646 6px, #e35646 12px);
-  background-size: 17px 17px;
-  animation: stripeMove 1.4s linear infinite;
 }
 .fill-pct-num { min-width: 44px; text-align: right; font-size: 12.5px; font-weight: 750; color: #0f2c27; }
+.fill-delta { font-size: 10.5px; font-weight: 750; padding: 1px 6px; border-radius: 999px; white-space: nowrap; display: inline-block; }
+.fill-delta:empty { display: none; }
+.fill-delta.up { background: #fff3e0; color: #b45309; }
+.fill-delta.down { background: #d6f5e6; color: #0e6b4a; }
+.watch-summary { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; margin: 0 0 10px; padding: 7px 12px; border-radius: 10px; background: #f4faf7; border: 1px solid #d9ebe2; font-size: 12px; color: #26453e; }
+.watch-summary .ws-up { color: #b45309; }
+.watch-summary .ws-need { color: #9a5209; }
+.watch-summary .ws-hot { color: #c2410c; }
+.watch-summary .ws-down { color: #0e6b4a; }
+.watch-summary .ws-bad { color: #a12b20; }
 .mini-tag { border-radius: 999px; font-size: 10.5px; font-weight: 700; padding: 2px 8px; white-space: nowrap; background: #ecf3ef; color: #36554e; }
 .mini-tag.good { background: #ddf6ea; color: #0e5c42; }
 .mini-tag.warn { background: #fff0d6; color: #8c4808; }

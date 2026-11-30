@@ -71,16 +71,19 @@ const badge = v => '<span class="tag '+(['paid','matched','completed','applied',
   : ['broken','overdue','overload','no_pickup','suspended'].includes(v) ? 'bad'
   : ['review','high','full','stale','lost','partial','underpaid','standby'].includes(v) ? 'warn' : '')+'">'+esc(display(v))+'</span>';
 
-const fillMeter = (pct, grams, maxGrams, capL, partial) => {
+const fillMeter = (pct, grams, maxGrams, capL, partial, delta) => {
   if (pct == null) return partial ? '<span class="mini-tag warn">⚡ Chờ số đo sau gom 1 phần</span>' : '<span class="mini-tag">⏳ Chờ số đo</span>';
   const n = Number(pct);
   const w = Math.min(100, Math.max(0, n));
   const barTone = n > 100 ? 'bad' : n >= 95 ? 'full' : n >= 75 ? 'warn' : '';
   const tagTone = n >= 95 ? 'bad' : n >= 75 ? 'warn' : 'good';
   const word = n > 100 ? 'Quá tải' : n >= 95 ? 'Đã đầy' : n >= 75 ? 'Gần đầy' : 'Ổn định';
+  const deltaHtml = (delta != null && Math.abs(delta) >= 0.1)
+    ? '<span class="fill-delta '+(delta > 0 ? 'up' : 'down')+'">'+(delta > 0 ? '▲ +' : '▼ ')+number(delta)+'%</span>'
+    : '<span class="fill-delta"></span>';
   const sub = grams == null ? '' :
     '<div class="fill-sub"><span>'+kg(grams)+(maxGrams?' / '+kg(maxGrams):'')+'</span>'+(capL?'<span>'+number(capL)+'L</span>':'')+'</div>';
-  return '<div class="fill-stack"><div class="fill-cell"><div class="fill-track"><div class="fill-bar '+barTone+'" style="width:'+w+'%"></div></div><strong class="fill-pct-num">'+number(n)+'%</strong><span class="mini-tag '+tagTone+'">'+word+'</span></div>'+sub+'</div>';
+  return '<div class="fill-stack"><div class="fill-cell"><div class="fill-track"><div class="fill-bar '+barTone+'" style="width:'+w+'%"></div></div><strong class="fill-pct-num">'+number(n)+'%</strong>'+deltaHtml+'<span class="mini-tag '+tagTone+'">'+word+'</span></div>'+sub+'</div>';
 };
 
 const shortCat = {organic:'Hữu cơ', recycle:'Tái chế', other:'Còn lại'};
@@ -329,7 +332,14 @@ const render = {
       const recent = simClockMs && mMs >= simClockMs - 18*3600*1000;
       const collectedFresh = isCollectedFresh(r);
       const hasFault = Boolean(r.lost || (r.broken_truck && r.payment !== 'overdue') || (r.fill_pct != null && Number(r.fill_pct) > 100 && r.payment !== 'overdue'));
-      const sig = [r.fill_pct,r.last_task||'',r.assigned_truck||'',r.broken_truck||'',r.measured||'',r.payment,r.is_late,r.lost].join('|');
+      const curFill = r.fill_pct != null ? Number(r.fill_pct) : (r.last_task==='completed' ? 0 : null);
+      if (curFill != null) {
+        const prev = prevBinFill.get(r.id);
+        if (prev != null && Math.abs(curFill - prev) >= 0.1) binDelta.set(r.id, Math.round((curFill - prev)*10)/10);
+        prevBinFill.set(r.id, curFill);
+      }
+      const delta = binDelta.get(r.id) ?? null;
+      const sig = [r.fill_pct,delta,r.last_task||'',r.assigned_truck||'',r.broken_truck||'',r.measured||'',r.payment,r.is_late,r.lost].join('|');
       const cls = [];
       if (collectedFresh) cls.push('row-collected');
       if (hasFault) cls.push('row-fault');
@@ -339,6 +349,21 @@ const render = {
         ' data-bin-collected="'+(collectedFresh?1:0)+'" data-bin-fault="'+(hasFault?1:0)+'"'+
         ' data-bin-fill="'+esc(String(r.fill_pct ?? 0))+'" data-bin-task-at="'+esc(String(r.task_at || r.last_pickup || ''))+'"';
     });
+    const watchOverdue = d.rows.filter(r => r.payment === 'overdue').length;
+    const watchFullOrOver = d.rows.filter(r => r.payment !== 'overdue' && r.fill_pct != null && Number(r.fill_pct) >= 95).length;
+    const watchLate = d.rows.filter(r => r.payment !== 'overdue' && r.is_late).length;
+    const watchNeed = d.rows.filter(r => r.needs && r.payment !== 'overdue').length;
+    const watchRising = d.rows.filter(r => (binDelta.get(r.id) ?? 0) > 0).length;
+    const watchCollected = d.rows.filter(r => isCollectedFresh(r)).length;
+    const watchStrip = !activeFilter
+      ? '<div class="watch-summary"><span><b>'+d.rows.length+'</b> thùng mẫu</span>'+
+        '<span class="ws-up">▲ Đang tăng: <b>'+watchRising+'</b></span>'+
+        '<span class="ws-need">⏳ Chờ gom (≥75%): <b>'+watchNeed+'</b></span>'+
+        '<span class="ws-hot">🔥 Đầy / Quá tải (≥95%): <b>'+watchFullOrOver+'</b></span>'+
+        '<span class="ws-need">⏱ Quá lâu: <b>'+watchLate+'</b></span>'+
+        '<span class="ws-down">✓ Vừa gom: <b>'+watchCollected+'</b></span>'+
+        '<span class="ws-bad">⛔ Chưa đóng tiền (Ngừng gom): <b>'+watchOverdue+'</b></span></div>'
+      : '';
     return cards([
       ['Rác đang tồn trong thùng',kg(t.grams),'Tổng khối lượng cảm biến trên '+number(t.bins)+' thùng','info'],
       ['Nhà cần gom / Tổng nhà',number(t.houses)+' / '+number(t.total_houses)+' ('+needHousePct+')','Còn rác trong thùng: '+number(t.uncollected_houses)+' hộ ('+uncolHousePct+')','warn'],
@@ -349,6 +374,7 @@ const render = {
     ])+
     panel('Theo dõi trực tiếp thùng rác & điều phối xe thu gom',
       '<div class="quick-pills" role="group" aria-label="Lọc nhanh mức cảnh báo">'+pills+'</div>'+
+      watchStrip+
       table(['Khu & Hộ dân','Loại rác','Mức rác trong thùng','Lịch gom & Đóng phí','Điều phối xe','Cập nhật cảm biến'],
       d.rows.map(r=>{
         const mAt = r.measured || r.task_at || r.last_pickup;
@@ -360,7 +386,7 @@ const render = {
         return [
           '<div class="house-cell"><span class="zone-pill">K'+String(r.zone).padStart(2,'0')+'</span><div class="house-meta"><b>'+esc(r.house)+'</b><small>'+esc(r.id)+'</small></div></div>',
           catBadge(r.category),
-          fillMeter(pct, gms, r.max_grams, r.capacity_l, r.last_task==='partial'),
+          fillMeter(pct, gms, r.max_grams, r.capacity_l, r.last_task==='partial', binDelta.get(r.id) ?? null),
           stateCell(r),
           dispatchPill(r, collectedFresh),
           r.lost ? '<span class="mini-tag warn">📡 Cảm biến hỏng · Đang sửa</span>'
@@ -526,55 +552,48 @@ function appendLog(stream, rows, feed, fields) {
   const scope = JSON.stringify(feed.filters.map(key=>fields.get(key)));
   let state = terminalState.get(stream);
   if (!state || state.scope!==scope) {
-    if (state?.timer) clearTimeout(state.timer);
     const empty = document.createElement('div');
     empty.className = 'terminal-empty';
     empty.textContent = 'Đang chờ sự kiện…';
     stream.replaceChildren(empty);
-    state = {scope,ids:new Set(),queue:[],timer:null};
+    state = {scope,ids:new Set()};
     terminalState.set(stream,state);
   }
   const incoming = [...rows].reverse().map(feed.entry).filter(entry=>!state.ids.has(String(entry.id)));
+  if (!incoming.length) return;
+  const frag = document.createDocumentFragment();
   for (const entry of incoming) {
     const id = String(entry.id);
     if (state.ids.has(id)) continue;
     state.ids.add(id);
-    state.queue.push(entry);
+    frag.append(buildLogLine(entry));
   }
-  if (!state.queue.length || state.timer) return;
-
-  const drainNext = () => {
-    if (!document.body.contains(stream) || !state.queue.length) {
-      state.timer = null;
-      return;
-    }
-    const entry = state.queue.shift();
-    const scrollTop = stream.scrollTop;
-    const follow = stream.scrollHeight - scrollTop - stream.clientHeight < 28;
-    stream.querySelector('.terminal-empty')?.remove();
-    stream.append(buildLogLine(entry));
-    let removedHeight = 0;
-    while (stream.childElementCount > 100) {
-      const first = stream.firstElementChild;
-      removedHeight += first.offsetHeight;
-      state.ids.delete(first.dataset.logId);
-      first.remove();
-    }
-    stream.scrollTop = follow ? stream.scrollHeight : Math.max(0, scrollTop - removedHeight);
-    if (state.queue.length) {
-      const delay = Math.max(45, Math.min(180, Math.floor(2100 / state.queue.length)));
-      state.timer = setTimeout(drainNext, delay);
-    } else {
-      state.timer = null;
-    }
-  };
-  drainNext();
+  const scrollTop = stream.scrollTop;
+  const follow = stream.scrollHeight - scrollTop - stream.clientHeight < 28;
+  stream.querySelector('.terminal-empty')?.remove();
+  stream.append(frag);
+  let removedHeight = 0;
+  while (stream.childElementCount > 100) {
+    const first = stream.firstElementChild;
+    removedHeight += first.offsetHeight;
+    state.ids.delete(first.dataset.logId);
+    first.remove();
+  }
+  stream.scrollTop = follow ? stream.scrollHeight : Math.max(0, scrollTop - removedHeight);
 }
 
 let page = 'operations', offset = 0, revision = 0, busy = false, refreshTimer, lastAutoMonth = '', simClockMs = 0;
 const filterMemory = {};
 const prevBinSig = new Map();
+const prevBinFill = new Map();
+const binDelta = new Map();
 let pinnedBins = [];
+function clearWatchState() {
+  prevBinSig.clear();
+  prevBinFill.clear();
+  binDelta.clear();
+  pinnedBins = [];
+}
 let lastMarkup = '';
 for(let n=1;n<=60;n++) el('zone').add(new Option('Khu '+String(n).padStart(2,'0'),n));
 
@@ -607,8 +626,7 @@ function selectPage(next) {
   el('filter').value = filterMemory[page]||'';
   el('content').innerHTML = '<p class="empty">Đang tải dữ liệu…</p>';
   lastMarkup = '';
-  prevBinSig.clear();
-  pinnedBins = [];
+  clearWatchState();
   const tip = el('chart-tooltip');
   if (tip) tip.hidden = true;
   requestRefresh();
@@ -635,6 +653,9 @@ function patchLiveTable(previous, next) {
   const tbody = oldRows[0].parentElement;
   const oldPills = previous.querySelector('.quick-pills'), newPills = next.querySelector('.quick-pills');
   if (oldPills && newPills && oldPills.innerHTML !== newPills.innerHTML) oldPills.innerHTML = newPills.innerHTML;
+  const oldWs = previous.querySelector('.watch-summary'), newWs = next.querySelector('.watch-summary');
+  if (Boolean(oldWs) !== Boolean(newWs)) return false;
+  if (oldWs && newWs && oldWs.innerHTML !== newWs.innerHTML) oldWs.innerHTML = newWs.innerHTML;
   for (let i = 0; i < newRows.length; i++) {
     const newTr = newRows[i];
     const oldTr = byId.get(newTr.dataset.binId);
@@ -667,6 +688,8 @@ function patchLiveTable(previous, next) {
           ob.className = nb.className;
           const op = oc.querySelector('.fill-pct-num'), np = nc.querySelector('.fill-pct-num');
           if (op && np) op.textContent = np.textContent;
+          const od = oc.querySelector('.fill-delta'), nd = nc.querySelector('.fill-delta');
+          if (od && nd) { od.className = nd.className; od.textContent = nd.textContent; }
           const ot = oc.querySelector('.mini-tag'), nt = nc.querySelector('.mini-tag');
           if (ot && nt) { ot.className = nt.className; ot.textContent = nt.textContent; }
           const os = oc.querySelector('.fill-sub'), ns = nc.querySelector('.fill-sub');
@@ -678,8 +701,8 @@ function patchLiveTable(previous, next) {
       const justCollected = (isCollectedNow && (!wasCollected || newTaskAt !== oldTaskAt)) || (oldFill - newFill >= 20);
       const justAlerted = isFaultNow && !wasFault;
       oldTr.classList.remove('row-flash', 'row-collected-burst', 'row-alert-flash');
-      void oldTr.offsetWidth;
-      oldTr.classList.add(justCollected ? 'row-collected-burst' : (justAlerted ? 'row-alert-flash' : 'row-flash'));
+      if (justCollected) oldTr.classList.add('row-collected-burst');
+      else if (justAlerted) oldTr.classList.add('row-alert-flash');
     }
   }
   return true;
@@ -728,21 +751,33 @@ async function refresh() {
   }
   busy = true;
   const rev = revision;
+  let nextDelay = 2000;
   try {
-    const state = await api('/api/control');
-    if (state.months && state.months.length) {
-      const latestMonth = state.months[state.months.length - 1].slice(0, 7);
-      if (!lastAutoMonth || el('month').value === lastAutoMonth) {
-        el('month').value = latestMonth;
-      }
-      lastAutoMonth = latestMonth;
-    }
     const fields = new URLSearchParams({zone:el('zone').value,category:el('category').value,
       house:el('house').value,filter:el('filter').value,offset});
     if(el('month').value) fields.set('month',el('month').value+'-01');
     if(page==='operations' && !el('filter').value && pinnedBins.length) fields.set('pins', pinnedBins.join(','));
-    const data = await api('/api/view/'+page+'?'+fields);
+    const [state, data] = await Promise.all([
+      api('/api/control'),
+      api('/api/view/'+page+'?'+fields)
+    ]);
     if(rev!==revision) return;
+    nextDelay = state.mode === 'running' ? 2000 : 3200;
+    if (state.months && state.months.length) {
+      const latestMonth = state.months[state.months.length - 1].slice(0, 7);
+      if (!lastAutoMonth || el('month').value === lastAutoMonth) {
+        const monthChanged = el('month').value && el('month').value !== latestMonth;
+        el('month').value = latestMonth;
+        lastAutoMonth = latestMonth;
+        if (monthChanged && page !== 'operations' && page !== 'health') {
+          busy = false;
+          requestRefresh();
+          return;
+        }
+      } else {
+        lastAutoMonth = latestMonth;
+      }
+    }
     simClockMs = state.clock ? Date.parse(state.clock) : 0;
     const deltaDays = state.base_step != null ? Math.max(0, (state.step - state.base_step) * 0.5) : null;
     el('clock').textContent = time(state.clock)+(deltaDays != null ? ' · +'+number(deltaDays)+' ngày demo' : '');
@@ -764,7 +799,7 @@ async function refresh() {
   } finally {
     busy = false;
     clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(refresh, rev===revision ? 1600 : 100);
+    refreshTimer = setTimeout(refresh, rev===revision ? nextDelay : 100);
   }
 }
 
@@ -780,8 +815,7 @@ async function command(action) {
   try {
     const res = await api('/api/control/'+action,'POST');
     if (action === 'reset' || (action === 'start' && res?.base_step != null && res.step <= res.base_step + 1)) {
-      prevBinSig.clear();
-      pinnedBins = [];
+      clearWatchState();
       lastAutoMonth = '';
       lastMarkup = '';
       if (action === 'reset') el('content').innerHTML = '<p class="empty">Đang tải lại dữ liệu mốc chuẩn…</p>';
@@ -806,15 +840,14 @@ document.querySelector('.actions').addEventListener('click',e=>{
   const btn = e.target.closest('[data-action]');
   if(btn) command(btn.dataset.action);
 });
-document.querySelector('.filters').addEventListener('change',()=>{offset=0; prevBinSig.clear(); pinnedBins=[]; requestRefresh();});
-el('house').addEventListener('input',()=>{offset=0; prevBinSig.clear(); pinnedBins=[]; requestRefresh();});
+document.querySelector('.filters').addEventListener('change',()=>{offset=0; clearWatchState(); requestRefresh();});
+el('house').addEventListener('input',()=>{offset=0; clearWatchState(); requestRefresh();});
 el('content').addEventListener('click',e=>{
   const quick = e.target.closest('[data-quick-filter]');
   if (quick) {
     el('filter').value = quick.dataset.quickFilter;
     offset = 0;
-    prevBinSig.clear();
-    pinnedBins = [];
+    clearWatchState();
     requestRefresh();
     return;
   }
