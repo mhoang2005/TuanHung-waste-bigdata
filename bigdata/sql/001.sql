@@ -42,6 +42,7 @@ CREATE UNIQUE INDEX one_active_stop ON task(bin) WHERE status IN ('assigned','co
 CREATE INDEX task_truck_idx ON task(truck,status,rank);
 CREATE INDEX task_bin_history ON task(bin,id DESC);
 CREATE INDEX task_completed_bin_idx ON task(bin) WHERE status IN ('completed','partial');
+CREATE INDEX task_done_idx ON task(id) WHERE status IN ('completed','partial');
 
 CREATE TABLE kafka_produced (
     topic text NOT NULL, part integer NOT NULL, kafka_offset bigint NOT NULL,
