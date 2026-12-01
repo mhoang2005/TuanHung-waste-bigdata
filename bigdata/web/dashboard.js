@@ -23,32 +23,27 @@ const pages = {
   operations:[
     'BƯỚC 01 / CẢM BIẾN IOT & ĐIỀU PHỐI THU GOM',
     'Giám sát thùng rác & Phân xe trực tiếp',
-    'Theo dõi tức thời độ đầy từng thùng, tỷ lệ hộ chưa gom, xe đang chạy và luồng sự kiện cảm biến IoT.',
-    '<b>Cách trình bày Bước 1:</b> Bảng hiển thị 30 thùng đại diện theo dõi tại chỗ (không giật nhảy dòng). Hộ nào đầy <b>≥ 75%</b> hoặc quá lịch được tự động phân xe gần nhất. Nhóm <b>5% hộ nợ quá hạn</b> bị gắn nhãn <b>Ngừng gom</b> và xe tự bỏ qua.'
+    'Theo dõi tức thời độ đầy từng thùng, tỷ lệ hộ chưa gom, xe đang chạy và luồng sự kiện cảm biến IoT.'
   ],
   analysis:[
     'BƯỚC 02 / THỐNG KÊ & TRỰC QUAN HÓA BIG DATA',
     'Phân tích khối lượng, Giờ cao điểm & Tài chính',
-    'Tổng hợp phát sinh vs thu gom theo ngày, khung giờ cao điểm 24h, phân bố 60 khu và hiệu quả tài chính.',
-    '<b>Cách trình bày Bước 2:</b> Rê chuột vào bất kỳ cột biểu đồ nào để xem số liệu chi tiết. Biểu đồ 24h nổi bật 2 đỉnh cao điểm <b>05–06h sáng</b> và <b>17–20h tối</b>; lọc thử một Khu cụ thể để xem chi tiết từng hộ.'
+    'Tổng hợp phát sinh vs thu gom theo ngày, khung giờ cao điểm 24h, phân bố 60 khu và hiệu quả tài chính.'
   ],
   planning:[
     'BƯỚC 03 / QUY HOẠCH TỰ ĐỘNG THÙNG · LỊCH · XE',
     'Tự động cân chỉnh dung tích, tần suất & đội xe',
-    'Cuối mỗi kỳ tháng, hệ thống tự động điều chỉnh cấu hình cho tháng sau dựa trên sản lượng thực tế.',
-    '<b>Cách trình bày Bước 3:</b> Phát sinh <b>&gt; 80%</b> sức chứa chu kỳ → tự tăng thùng <b>+5L</b> &amp; rút lịch <b>-24h</b>. Dưới <b>25%</b> → giảm <b>-5L</b> &amp; giãn <b>+24h</b> (tự chặn giảm nếu rác tồn lớn hơn mức mới). Khu vượt 9 lượt/ngày → cấp thêm <b>Xe thứ 2</b>.'
+    'Cuối mỗi kỳ tháng, hệ thống tự động điều chỉnh cấu hình cho tháng sau dựa trên sản lượng thực tế.'
   ],
   finance:[
     'BƯỚC 04 / HÓA ĐƠN & ĐỐI SOÁT THANH TOÁN',
     'Tính phí rác, Đối soát giao dịch & Ngừng gom hộ nợ',
-    'Mỗi hộ 1 hóa đơn/tháng = 15.000 đ cơ bản + đơn giá theo kg từng loại rác, tự động đối soát từ ngân hàng.',
-    '<b>Cách trình bày Bước 4:</b> Bấm <b>In PDF</b> để xem chi tiết hóa đơn. Hộ không đóng hoặc đóng thiếu sau 1 tháng chuyển sang <b>Quá hạn · Ngừng gom</b> và quay lại khép vòng tròn từ chối thu gom ở Bước 1.'
+    'Mỗi hộ 1 hóa đơn/tháng = 15.000 đ cơ bản + đơn giá theo kg từng loại rác, tự động đối soát từ ngân hàng.'
   ],
   health:[
     'NỀN TẢNG KỸ THUẬT / KIẾN TRÚC BIG DATA',
     'Đường ống Kafka → Spark Streaming → HDFS & PostgreSQL',
-    'Giám sát luồng dữ liệu phân tán thời gian thực, khử trùng lặp, cách ly dữ liệu bẩn và lưu trữ Parquet 4 lớp.',
-    '<b>Cách trình bày Bước 5:</b> Bộ sinh sự kiện bắn thẳng vào <b>Kafka (2 topic × 4 partition)</b> → <b>Spark Streaming (2 Executor, trigger 3s)</b> xử lý, tách bản ghi lỗi vào <b>Quarantine</b>, ghi <b>HDFS Parquet 4 lớp (RF=2)</b> và commit nguyên tử vào <b>PostgreSQL</b>.'
+    'Giám sát luồng dữ liệu phân tán thời gian thực, khử trùng lặp, cách ly dữ liệu bẩn và lưu trữ Parquet 4 lớp.'
   ]
 };
 
@@ -608,11 +603,10 @@ function selectPage(next) {
   for(const stepBtn of document.querySelectorAll('[data-step]')) {
     stepBtn.classList.toggle('selected',stepBtn.dataset.step===page);
   }
-  const [eyebrow, title, subtitle, guide] = pages[page];
+  const [eyebrow, title, subtitle] = pages[page];
   el('eyebrow').textContent = eyebrow;
   el('title').textContent = title;
   el('subtitle').textContent = subtitle;
-  el('guide').innerHTML = guide;
   for(const field of ['zone','category','month','house','filter']) {
     el(field+'-wrap').hidden = page==='health' || (field==='category' && page==='finance') ||
       (['month','house'].includes(field) && page==='operations') ||
